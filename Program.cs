@@ -67,8 +67,8 @@ internal sealed class MainForm : Form
     public MainForm()
     {
         Text = AppName;
-        ClientSize = new Size(490, 240);
-        MinimumSize = new Size(510, 290);
+        ClientSize = new Size(490, 330);
+        MinimumSize = new Size(510, 380);
         Controls.Add(CreateMainLayout());
         tray = CreateTrayIcon();
         WireUiEvents();
@@ -175,11 +175,19 @@ internal sealed class MainForm : Form
         Activate();
     }
 
+    void ShowUpdateMessage(string message, MessageBoxIcon icon)
+    {
+        status.Text = message;
+        // Ein verstecktes Fenster (Tray-Betrieb) darf nicht als Owner dienen.
+        IWin32Window? owner = Visible ? this : null;
+        MessageBox.Show(owner, message, "Updates", MessageBoxButtons.OK, icon);
+    }
+
     async Task CheckForUpdatesAsync()
     {
         if (!updateManager.IsInstalled)
         {
-            status.Text = "Updates sind erst nach Installation über das Setup verfügbar.";
+            ShowUpdateMessage("Updates sind erst nach Installation über das Setup verfügbar.", MessageBoxIcon.Information);
             return;
         }
 
@@ -191,7 +199,7 @@ internal sealed class MainForm : Form
             var update = await updateManager.CheckForUpdatesAsync();
             if (update is null)
             {
-                status.Text = "MonitorRotator ist auf dem neuesten Stand.";
+                ShowUpdateMessage($"MonitorRotator ist auf dem neuesten Stand (Version {updateManager.CurrentVersion}).", MessageBoxIcon.Information);
                 return;
             }
 
@@ -213,7 +221,7 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            status.Text = "Update fehlgeschlagen: " + ex.Message;
+            ShowUpdateMessage("Update fehlgeschlagen: " + ex.Message, MessageBoxIcon.Error);
         }
         finally
         {
