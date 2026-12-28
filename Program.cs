@@ -219,6 +219,10 @@ internal sealed class MainForm : Form
             await updateManager.DownloadUpdatesAsync(update);
             updateManager.ApplyUpdatesAndRestart(update);
         }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            ShowUpdateMessage("Update-Quelle nicht erreichbar (404). Das GitHub-Repository ist privat oder hat keine Releases; die Update-Prüfung funktioniert nur mit einem öffentlichen Repository.", MessageBoxIcon.Warning);
+        }
         catch (Exception ex)
         {
             ShowUpdateMessage("Update fehlgeschlagen: " + ex.Message, MessageBoxIcon.Error);
