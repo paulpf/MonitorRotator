@@ -56,7 +56,7 @@ internal sealed class MainForm : Form
     readonly ToolStripMenuItem invertedPortraitMenuItem = new("Hochformat 180° gedreht");
     readonly ToolStripMenuItem checkUpdatesMenuItem = new("Nach Updates suchen");
     readonly Button checkUpdatesButton = new() { Text = "Nach Updates suchen", AutoSize = true };
-    readonly UpdateManager updateManager = new(new GithubSource("paulpf/MonitorRotator", null, false));
+    readonly UpdateManager updateManager = new(new GithubSource("https://github.com/paulpf/MonitorRotator", null, false));
     readonly Label status = new() { AutoSize = true, MaximumSize = new Size(450, 0), Text = "Monitor auswählen." };
     readonly NotifyIcon tray;
     readonly CheckBox autoStart = new() { Text = "Mit Windows starten (im Infobereich)", AutoSize = true };
