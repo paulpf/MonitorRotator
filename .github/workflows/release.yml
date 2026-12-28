@@ -7,10 +7,12 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 300
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -26,6 +28,7 @@ jobs:
         run: |
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
           "version=$version" >> $env:GITHUB_OUTPUT
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
 
       - name: Install Velopack CLI
         run: dotnet tool install --global vpk --version 1.2.0
@@ -34,16 +37,110 @@ jobs:
         shell: pwsh
         run: dotnet publish .\MonitorRotator.csproj --configuration Release --runtime win-x64 --self-contained true "-p:Version=${{ steps.version.outputs.version }}" --output .\publish
 
+      # Signing is active once the repository variable SIGNPATH_ORGANIZATION_ID is set.
+      - name: Warn about unsigned release
+        if: vars.SIGNPATH_ORGANIZATION_ID == ''
+        shell: pwsh
+        run: Write-Output '::warning::SIGNPATH_ORGANIZATION_ID is not set. This release will not be code-signed.'
+
+      # First pass: only needed to obtain the launcher stub that Velopack generates.
+      - name: Collect application files for signing
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          vpk pack --packId MonitorRotator --packVersion $env:APP_VERSION --packDir .\publish --mainExe MonitorRotator.exe --packTitle MonitorRotator --icon .\MonitorRotator.ico --outputDir .\staging
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory .\unsigned-app | Out-Null
+          Copy-Item .\publish\MonitorRotator.exe, .\publish\MonitorRotator.dll .\unsigned-app
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $package = (Get-ChildItem .\staging\*-full.nupkg).FullName
+          $zip = [IO.Compression.ZipFile]::OpenRead($package)
+          try {
+            $stub = $zip.GetEntry('lib/app/MonitorRotator_ExecutionStub.exe')
+            if (-not $stub) { throw 'Launcher stub not found in the Velopack package.' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($stub, "$PWD\unsigned-app\MonitorRotator_ExecutionStub.exe")
+          } finally { $zip.Dispose() }
+
+      - name: Upload unsigned application files
+        id: upload-app
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-app
+          path: unsigned-app
+          if-no-files-found: error
+          overwrite: true
+
+      # Waits up to two hours for the manual approval in SignPath.
+      - name: Sign application files
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: MonitorRotator
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: app-files
+          github-artifact-id: ${{ steps.upload-app.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-app
+          parameters: |
+            version: ${{ toJSON(steps.version.outputs.version) }}
+
       - name: Build installer and update packages
-        run: >-
-          vpk pack
-          --packId MonitorRotator
-          --packVersion ${{ steps.version.outputs.version }}
-          --packDir .\publish
-          --mainExe MonitorRotator.exe
-          --packTitle MonitorRotator
-          --icon .\MonitorRotator.ico
-          --outputDir .\Releases
+        shell: pwsh
+        env:
+          SIGNING: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        run: |
+          $signArgs = @()
+          if ($env:SIGNING -eq 'true') {
+            Copy-Item .\signed-app\MonitorRotator.exe, .\signed-app\MonitorRotator.dll .\publish -Force
+            $signArgs = '--signTemplate', "pwsh -NoProfile -File $PWD\.signpath\insert-signed-stub.ps1 {{file}}"
+          }
+          vpk pack --packId MonitorRotator --packVersion $env:APP_VERSION --packDir .\publish --mainExe MonitorRotator.exe --packTitle MonitorRotator --icon .\MonitorRotator.ico --outputDir .\Releases @signArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload unsigned installer
+        id: upload-setup
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-setup
+          path: Releases/MonitorRotator-win-Setup.exe
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Sign installer
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: MonitorRotator
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: setup
+          github-artifact-id: ${{ steps.upload-setup.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-setup
+          parameters: |
+            version: ${{ toJSON(steps.version.outputs.version) }}
+
+      - name: Verify signatures
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          Copy-Item .\signed-setup\MonitorRotator-win-Setup.exe .\Releases -Force
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::ExtractToDirectory((Get-ChildItem .\Releases\*-full.nupkg).FullName, "$PWD\verify")
+          $files = '.\Releases\MonitorRotator-win-Setup.exe',
+            '.\verify\lib\app\MonitorRotator.exe',
+            '.\verify\lib\app\MonitorRotator.dll',
+            '.\verify\lib\app\MonitorRotator_ExecutionStub.exe'
+          foreach ($file in $files) {
+            $status = (Get-AuthenticodeSignature $file).Status
+            Write-Output "${status}: $file"
+            if ($status -ne 'Valid') { throw "Invalid or missing signature: $file" }
+          }
 
       - name: Publish GitHub release
         shell: pwsh
@@ -52,5 +149,5 @@ jobs:
         run: |
           $assets = (Get-ChildItem .\Releases -File).FullName
           if (-not $assets) { throw 'Velopack did not produce any release assets.' }
-          gh release create $env:GITHUB_REF_NAME $assets --title "MonitorRotator ${{ steps.version.outputs.version }}" --generate-notes
+          gh release create $env:GITHUB_REF_NAME $assets --title "MonitorRotator ${{ steps.version.outputs.version }}" --generate-notes --notes "[Code signing policy](https://github.com/$env:GITHUB_REPOSITORY#code-signing-policy)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -6,7 +6,7 @@ Windows 11-Anwendung mit C# und .NET 10 WinForms zum Drehen einzelner Monitore.
 
 Das Windows-Setup (`MonitorRotator-win-Setup.exe`) wird auf der [GitHub-Releases-Seite](https://github.com/paulpf/MonitorRotator/releases) veröffentlicht. Nach der Installation kann über **Nach Updates suchen** im Hauptfenster oder im Tray-Kontextmenü nach einer neueren Version gesucht werden. Vor dem Installieren wird um Bestätigung gebeten; danach startet die Anwendung mit der neuen Version neu.
 
-Neue Installer und Updatepakete erzeugt der GitHub-Release-Workflow, sobald ein Versions-Tag im Format `vX.Y.Z` gepusht wird. Die Setup-Datei ist derzeit nicht code-signiert; Windows SmartScreen kann deshalb beim Installieren eine Warnung anzeigen.
+Neue Installer und Updatepakete erzeugt der GitHub-Release-Workflow, sobald ein Versions-Tag im Format `vX.Y.Z` gepusht wird. Die Releases sind derzeit nicht code-signiert. SmartScreen kann deshalb warnen, und die intelligente App-Steuerung (Smart App Control) von Windows 11 kann die Anwendung blockieren. Die Signierung über SignPath ist vorbereitet, siehe [Code signing policy](#code-signing-policy).
 
 ## Starten
 
@@ -32,3 +32,25 @@ Die Anwendung verändert nur das ausgewählte Display-Gerät. Ob eine bestimmte 
 - Das Tray-Symbol befindet sich neben der Uhr, eventuell hinter `^`.
 - Die Auswahl wird unter `%LOCALAPPDATA%\MonitorRotator\settings.json` gespeichert.
 - Die Anwendung muss an einem dauerhaften Speicherort liegen; die EXE danach nicht verschieben.
+
+## Code signing policy
+
+Code signing through the SignPath Foundation is planned; current releases are not signed yet. Once the project has been accepted, the following applies:
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- Committers and reviewers: [paulpf](https://github.com/paulpf)
+- Approvers: [paulpf](https://github.com/paulpf)
+
+Privacy policy: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. When the user selects **Nach Updates suchen**, the program contacts GitHub to look for a newer release; see the [GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement).
+
+### Signierung einrichten (Maintainer)
+
+1. Im SignPath-Projekt `MonitorRotator` das Trusted Build System „GitHub.com“ verknüpfen.
+2. Die Artifact Configurations `app-files` und `setup` aus dem Ordner `.signpath` anlegen und die Signing Policy `release-signing` verwenden.
+3. In GitHub das Secret `SIGNPATH_API_TOKEN` und danach die Variable `SIGNPATH_ORGANIZATION_ID` anlegen. Ohne die Variable entstehen weiterhin unsignierte Releases.
+4. Bei jedem Release zwei Signieranfragen in SignPath freigeben: zuerst die Programmdateien, danach das Setup. Der Workflow wartet jeweils bis zu zwei Stunden.
+
+## Lizenz
+
+MonitorRotator steht unter der [MIT-Lizenz](LICENSE).
