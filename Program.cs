@@ -29,13 +29,13 @@ internal sealed class MainForm : Form
 {
     const int WM_HOTKEY = 0x0312;
     const uint MOD_CONTROL = 0x0002, MOD_ALT = 0x0001, MOD_NOREPEAT = 0x4000;
-    const int HOT_PORTRAIT = 101, HOT_LANDSCAPE = 102;
+    const int HOT_PORTRAIT = 101, HOT_LANDSCAPE = 102, HOT_INVERTED_PORTRAIT = 103;
     const int ENUM_CURRENT_SETTINGS = -1;
     const int DISP_CHANGE_SUCCESSFUL = 0;
     const uint CDS_TEST = 0x00000002, CDS_UPDATEREGISTRY = 0x00000001;
     const uint DM_POSITION = 0x00000020, DM_DISPLAYORIENTATION = 0x00000080;
     const uint DM_PELSWIDTH = 0x00080000, DM_PELSHEIGHT = 0x00100000;
-    const uint DMDO_DEFAULT = 0, DMDO_90 = 1;
+    const uint DMDO_DEFAULT = 0, DMDO_90 = 1, DMDO_270 = 3;
     const string AppName = "MonitorRotator";
 
     readonly ComboBox monitors = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 370 };
@@ -43,6 +43,10 @@ internal sealed class MainForm : Form
     readonly Button identifyButton = new() { Text = "Identifizieren", AutoSize = true };
     readonly Button portraitButton = new() { Text = "Hochformat (Strg+Alt+H)", AutoSize = true };
     readonly Button landscapeButton = new() { Text = "Querformat (Strg+Alt+Q)", AutoSize = true };
+    readonly Button invertedPortraitButton = new() { Text = "Hochformat 180° gedreht (Strg+Alt+U)", AutoSize = true };
+    readonly ToolStripMenuItem landscapeMenuItem = new("Querformat");
+    readonly ToolStripMenuItem portraitMenuItem = new("Hochformat");
+    readonly ToolStripMenuItem invertedPortraitMenuItem = new("Hochformat 180° gedreht");
     readonly Label status = new() { AutoSize = true, MaximumSize = new Size(450, 0), Text = "Monitor auswählen." };
     readonly NotifyIcon tray;
     readonly CheckBox autoStart = new() { Text = "Mit Windows starten (im Infobereich)", AutoSize = true };
@@ -83,6 +87,7 @@ internal sealed class MainForm : Form
         rotationActions.Controls.Add(portraitButton);
         rotationActions.Controls.Add(landscapeButton);
         layout.Controls.Add(rotationActions);
+        layout.Controls.Add(invertedPortraitButton);
         layout.Controls.Add(autoStart);
         layout.Controls.Add(status);
         return layout;
@@ -92,8 +97,10 @@ internal sealed class MainForm : Form
     {
         var menu = new ContextMenuStrip();
         menu.Items.Add("Öffnen", null, (_, _) => ShowWindow());
-        menu.Items.Add("Hochformat", null, (_, _) => Rotate(true));
-        menu.Items.Add("Querformat", null, (_, _) => Rotate(false));
+        menu.Items.Add(landscapeMenuItem);
+        menu.Items.Add(portraitMenuItem);
+        menu.Items.Add(invertedPortraitMenuItem);
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Beenden", null, (_, _) => { exiting = true; Close(); });
 
         return new NotifyIcon
@@ -111,8 +118,13 @@ internal sealed class MainForm : Form
         monitors.SelectedIndexChanged += (_, _) => Save();
         refreshButton.Click += (_, _) => RefreshMonitors();
         identifyButton.Click += (_, _) => Identify();
-        portraitButton.Click += (_, _) => Rotate(true);
-        landscapeButton.Click += (_, _) => Rotate(false);
+        portraitButton.Click += (_, _) => Rotate(DMDO_90);
+        landscapeButton.Click += (_, _) => Rotate(DMDO_DEFAULT);
+        invertedPortraitButton.Click += (_, _) => Rotate(DMDO_270);
+        landscapeMenuItem.Click += (_, _) => Rotate(DMDO_DEFAULT);
+        portraitMenuItem.Click += (_, _) => Rotate(DMDO_90);
+        invertedPortraitMenuItem.Click += (_, _) => Rotate(DMDO_270);
+        tray.ContextMenuStrip!.Opening += (_, _) => UpdateOrientationMenu();
         tray.DoubleClick += (_, _) => ShowWindow();
     }
 
@@ -136,6 +148,7 @@ internal sealed class MainForm : Form
         {
             UnregisterHotKey(Handle, HOT_PORTRAIT);
             UnregisterHotKey(Handle, HOT_LANDSCAPE);
+            UnregisterHotKey(Handle, HOT_INVERTED_PORTRAIT);
             tray.Dispose();
         };
     }
@@ -145,6 +158,42 @@ internal sealed class MainForm : Form
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
+    }
+
+    void UpdateOrientationMenu(uint? orientation = null)
+    {
+        landscapeMenuItem.Checked = false;
+        portraitMenuItem.Checked = false;
+        invertedPortraitMenuItem.Checked = false;
+
+        if (monitors.SelectedItem is not DisplayItem item)
+            return;
+
+        uint currentOrientation;
+        if (orientation.HasValue)
+        {
+            currentOrientation = orientation.Value;
+        }
+        else
+        {
+            var mode = new DEVMODE { dmSize = (ushort)Marshal.SizeOf<DEVMODE>() };
+            if (!EnumDisplaySettings(item.Device, ENUM_CURRENT_SETTINGS, ref mode))
+                return;
+            currentOrientation = mode.dmDisplayOrientation;
+        }
+
+        switch (currentOrientation)
+        {
+            case DMDO_DEFAULT:
+                landscapeMenuItem.Checked = true;
+                break;
+            case DMDO_90:
+                portraitMenuItem.Checked = true;
+                break;
+            case DMDO_270:
+                invertedPortraitMenuItem.Checked = true;
+                break;
+        }
     }
 
     bool IsAutoStartEnabled()
@@ -168,13 +217,29 @@ internal sealed class MainForm : Form
     }
     void RegisterKeys()
     {
-        bool a = RegisterHotKey(Handle, HOT_PORTRAIT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.H);
-        bool b = RegisterHotKey(Handle, HOT_LANDSCAPE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.Q);
-        if (!a || !b) status.Text = "Mindestens ein Hotkey ist bereits belegt. Buttons funktionieren weiterhin.";
+        bool portraitRegistered = RegisterHotKey(Handle, HOT_PORTRAIT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.H);
+        bool landscapeRegistered = RegisterHotKey(Handle, HOT_LANDSCAPE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.Q);
+        bool invertedPortraitRegistered = RegisterHotKey(Handle, HOT_INVERTED_PORTRAIT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.U);
+        if (!portraitRegistered || !landscapeRegistered || !invertedPortraitRegistered)
+            status.Text = "Mindestens ein Hotkey ist bereits belegt. Buttons funktionieren weiterhin.";
     }
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == WM_HOTKEY) { int id = m.WParam.ToInt32(); if (id == HOT_PORTRAIT) Rotate(true); if (id == HOT_LANDSCAPE) Rotate(false); }
+        if (m.Msg == WM_HOTKEY)
+        {
+            switch (m.WParam.ToInt32())
+            {
+                case HOT_PORTRAIT:
+                    Rotate(DMDO_90);
+                    break;
+                case HOT_LANDSCAPE:
+                    Rotate(DMDO_DEFAULT);
+                    break;
+                case HOT_INVERTED_PORTRAIT:
+                    Rotate(DMDO_270);
+                    break;
+            }
+        }
         base.WndProc(ref m);
     }
     void RefreshMonitors()
@@ -215,22 +280,32 @@ internal sealed class MainForm : Form
             label.Show(); timer.Start();
         }
     }
-    void Rotate(bool portrait)
+    void Rotate(uint desiredOrientation)
     {
         if (monitors.SelectedItem is not DisplayItem item) { status.Text = "Bitte zuerst Zielmonitor auswählen."; return; }
         var mode = new DEVMODE(); mode.dmSize = (ushort)Marshal.SizeOf<DEVMODE>();
         if (!EnumDisplaySettings(item.Device, ENUM_CURRENT_SETTINGS, ref mode)) { status.Text = "Anzeigeeinstellungen konnten nicht gelesen werden."; return; }
-        uint desired = portrait ? DMDO_90 : DMDO_DEFAULT;
-        if (mode.dmDisplayOrientation == desired) { status.Text = "Ausrichtung ist bereits eingestellt."; return; }
-        bool swap = (mode.dmDisplayOrientation % 2) != (desired % 2);
+        if (mode.dmDisplayOrientation == desiredOrientation) { status.Text = "Ausrichtung ist bereits eingestellt."; return; }
+        bool swap = (mode.dmDisplayOrientation % 2) != (desiredOrientation % 2);
         if (swap) (mode.dmPelsWidth, mode.dmPelsHeight) = (mode.dmPelsHeight, mode.dmPelsWidth);
-        mode.dmDisplayOrientation = desired;
+        mode.dmDisplayOrientation = desiredOrientation;
         mode.dmFields = DM_DISPLAYORIENTATION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
         int test = ChangeDisplaySettingsEx(item.Device, ref mode, IntPtr.Zero, CDS_TEST, IntPtr.Zero);
         if (test != DISP_CHANGE_SUCCESSFUL) { status.Text = $"Drehung nicht unterstützt (Testcode {test})."; return; }
         int result = ChangeDisplaySettingsEx(item.Device, ref mode, IntPtr.Zero, CDS_UPDATEREGISTRY, IntPtr.Zero);
-        status.Text = result == 0 ? $"{item.Device}: {(portrait ? "Hochformat" : "Querformat")}" : $"Änderung fehlgeschlagen (Code {result}).";
-        if (result == 0) BeginInvoke(new Action(RefreshMonitors));
+        string orientation = desiredOrientation switch
+        {
+            DMDO_DEFAULT => "Querformat",
+            DMDO_90 => "Hochformat",
+            DMDO_270 => "Hochformat 180° gedreht",
+            _ => "Ausrichtung"
+        };
+        status.Text = result == 0 ? $"{item.Device}: {orientation}" : $"Änderung fehlgeschlagen (Code {result}).";
+        if (result == 0)
+        {
+            UpdateOrientationMenu(desiredOrientation);
+            BeginInvoke(new Action(RefreshMonitors));
+        }
     }
 
     [DllImport("user32.dll", SetLastError = true)] static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
