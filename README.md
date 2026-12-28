@@ -2,6 +2,12 @@
 
 Windows 11-Anwendung mit C# und .NET 10 WinForms zum Drehen einzelner Monitore.
 
+## Installation und Updates
+
+Das Windows-Setup (`MonitorRotator-win-Setup.exe`) wird auf der [GitHub-Releases-Seite](https://github.com/paulpf/MonitorRotator/releases) veröffentlicht. Nach der Installation kann über **Nach Updates suchen** im Hauptfenster oder im Tray-Kontextmenü nach einer neueren Version gesucht werden. Vor dem Installieren wird um Bestätigung gebeten; danach startet die Anwendung mit der neuen Version neu.
+
+Neue Installer und Updatepakete erzeugt der GitHub-Release-Workflow, sobald ein Versions-Tag im Format `vX.Y.Z` gepusht wird. Die Setup-Datei ist derzeit nicht code-signiert; Windows SmartScreen kann deshalb beim Installieren eine Warnung anzeigen.
+
 ## Starten
 
 1. `MonitorRotator.csproj` in Visual Studio 2026 mit der .NET 10 Desktop-Workload öffnen.

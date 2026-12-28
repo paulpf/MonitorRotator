@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Set release version
+        id: version
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Install Velopack CLI
+        run: dotnet tool install --global vpk --version 1.2.0
+
+      - name: Publish application
+        shell: pwsh
+        run: dotnet publish .\MonitorRotator.csproj --configuration Release --runtime win-x64 --self-contained true "-p:Version=${{ steps.version.outputs.version }}" --output .\publish
+
+      - name: Build installer and update packages
+        run: >-
+          vpk pack
+          --packId MonitorRotator
+          --packVersion ${{ steps.version.outputs.version }}
+          --packDir .\publish
+          --mainExe MonitorRotator.exe
+          --packTitle MonitorRotator
+          --icon .\MonitorRotator.ico
+          --outputDir .\Releases
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $assets = (Get-ChildItem .\Releases -File).FullName
+          if (-not $assets) { throw 'Velopack did not produce any release assets.' }
+          gh release create $env:GITHUB_REF_NAME $assets --title "MonitorRotator ${{ steps.version.outputs.version }}" --generate-notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

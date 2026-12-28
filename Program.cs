@@ -3,13 +3,20 @@ using System.Text.Json;
 using System.Drawing;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using Velopack;
+using Velopack.Sources;
 
 namespace MonitorRotator;
 
 internal static class Program
 {
     [STAThread]
-    static void Main() { ApplicationConfiguration.Initialize(); Application.Run(new MainForm()); }
+    static void Main()
+    {
+        VelopackApp.Build().Run();
+        ApplicationConfiguration.Initialize();
+        Application.Run(new MainForm());
+    }
 }
 
 internal sealed class DisplayItem
@@ -47,6 +54,9 @@ internal sealed class MainForm : Form
     readonly ToolStripMenuItem landscapeMenuItem = new("Querformat");
     readonly ToolStripMenuItem portraitMenuItem = new("Hochformat");
     readonly ToolStripMenuItem invertedPortraitMenuItem = new("Hochformat 180° gedreht");
+    readonly ToolStripMenuItem checkUpdatesMenuItem = new("Nach Updates suchen");
+    readonly Button checkUpdatesButton = new() { Text = "Nach Updates suchen", AutoSize = true };
+    readonly UpdateManager updateManager = new(new GithubSource("paulpf/MonitorRotator", null, false));
     readonly Label status = new() { AutoSize = true, MaximumSize = new Size(450, 0), Text = "Monitor auswählen." };
     readonly NotifyIcon tray;
     readonly CheckBox autoStart = new() { Text = "Mit Windows starten (im Infobereich)", AutoSize = true };
@@ -88,6 +98,7 @@ internal sealed class MainForm : Form
         rotationActions.Controls.Add(landscapeButton);
         layout.Controls.Add(rotationActions);
         layout.Controls.Add(invertedPortraitButton);
+        layout.Controls.Add(checkUpdatesButton);
         layout.Controls.Add(autoStart);
         layout.Controls.Add(status);
         return layout;
@@ -100,6 +111,8 @@ internal sealed class MainForm : Form
         menu.Items.Add(landscapeMenuItem);
         menu.Items.Add(portraitMenuItem);
         menu.Items.Add(invertedPortraitMenuItem);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(checkUpdatesMenuItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Beenden", null, (_, _) => { exiting = true; Close(); });
 
@@ -124,6 +137,8 @@ internal sealed class MainForm : Form
         landscapeMenuItem.Click += (_, _) => Rotate(DMDO_DEFAULT);
         portraitMenuItem.Click += (_, _) => Rotate(DMDO_90);
         invertedPortraitMenuItem.Click += (_, _) => Rotate(DMDO_270);
+        checkUpdatesButton.Click += async (_, _) => await CheckForUpdatesAsync();
+        checkUpdatesMenuItem.Click += async (_, _) => await CheckForUpdatesAsync();
         tray.ContextMenuStrip!.Opening += (_, _) => UpdateOrientationMenu();
         tray.DoubleClick += (_, _) => ShowWindow();
     }
@@ -158,6 +173,53 @@ internal sealed class MainForm : Form
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
+    }
+
+    async Task CheckForUpdatesAsync()
+    {
+        if (!updateManager.IsInstalled)
+        {
+            status.Text = "Updates sind erst nach Installation über das Setup verfügbar.";
+            return;
+        }
+
+        checkUpdatesButton.Enabled = false;
+        checkUpdatesMenuItem.Enabled = false;
+        try
+        {
+            status.Text = "Suche nach Updates ...";
+            var update = await updateManager.CheckForUpdatesAsync();
+            if (update is null)
+            {
+                status.Text = "MonitorRotator ist auf dem neuesten Stand.";
+                return;
+            }
+
+            var answer = MessageBox.Show(
+                this,
+                $"Version {update.TargetFullRelease.Version} ist verfügbar. Jetzt herunterladen und installieren?",
+                "Update verfügbar",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information);
+            if (answer != DialogResult.Yes)
+            {
+                status.Text = "Update nicht installiert.";
+                return;
+            }
+
+            status.Text = $"Lade Version {update.TargetFullRelease.Version} herunter ...";
+            await updateManager.DownloadUpdatesAsync(update);
+            updateManager.ApplyUpdatesAndRestart(update);
+        }
+        catch (Exception ex)
+        {
+            status.Text = "Update fehlgeschlagen: " + ex.Message;
+        }
+        finally
+        {
+            checkUpdatesButton.Enabled = true;
+            checkUpdatesMenuItem.Enabled = true;
+        }
     }
 
     void UpdateOrientationMenu(uint? orientation = null)

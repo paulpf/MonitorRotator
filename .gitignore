@@ -1,6 +1,8 @@
-# Build output
+# Build and packaging output
 [Bb]in/
 [Oo]bj/
+[pP]ublish/
+[Rr]eleases/
 
 # Visual Studio
 .vs/
