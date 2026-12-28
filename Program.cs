@@ -36,8 +36,13 @@ internal sealed class MainForm : Form
     const uint DM_POSITION = 0x00000020, DM_DISPLAYORIENTATION = 0x00000080;
     const uint DM_PELSWIDTH = 0x00080000, DM_PELSHEIGHT = 0x00100000;
     const uint DMDO_DEFAULT = 0, DMDO_90 = 1;
+    const string AppName = "MonitorRotator";
 
     readonly ComboBox monitors = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 370 };
+    readonly Button refreshButton = new() { Text = "Aktualisieren", AutoSize = true };
+    readonly Button identifyButton = new() { Text = "Identifizieren", AutoSize = true };
+    readonly Button portraitButton = new() { Text = "Hochformat (Strg+Alt+H)", AutoSize = true };
+    readonly Button landscapeButton = new() { Text = "Querformat (Strg+Alt+Q)", AutoSize = true };
     readonly Label status = new() { AutoSize = true, MaximumSize = new Size(450, 0), Text = "Monitor auswählen." };
     readonly NotifyIcon tray;
     readonly CheckBox autoStart = new() { Text = "Mit Windows starten (im Infobereich)", AutoSize = true };
@@ -47,52 +52,113 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "MonitorRotator"; ClientSize = new Size(490, 240); MinimumSize = new Size(510, 290);
-        var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
+        Text = AppName;
+        ClientSize = new Size(490, 240);
+        MinimumSize = new Size(510, 290);
+        Controls.Add(CreateMainLayout());
+        tray = CreateTrayIcon();
+        WireUiEvents();
+        WireFormEvents();
+    }
+
+    FlowLayoutPanel CreateMainLayout()
+    {
+        var layout = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(16),
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoScroll = true
+        };
         layout.Controls.Add(new Label { Text = "Zielmonitor:", AutoSize = true });
         layout.Controls.Add(monitors);
-        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        Button refresh = new() { Text = "Aktualisieren", AutoSize = true };
-        Button identify = new() { Text = "Identifizieren", AutoSize = true };
-        row.Controls.Add(refresh); row.Controls.Add(identify); layout.Controls.Add(row);
-        var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        Button portrait = new() { Text = "Hochformat (Strg+Alt+H)", AutoSize = true };
-        Button landscape = new() { Text = "Querformat (Strg+Alt+Q)", AutoSize = true };
-        buttons.Controls.Add(portrait); buttons.Controls.Add(landscape); layout.Controls.Add(buttons);
+
+        var monitorActions = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        monitorActions.Controls.Add(refreshButton);
+        monitorActions.Controls.Add(identifyButton);
+        layout.Controls.Add(monitorActions);
+
+        var rotationActions = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        rotationActions.Controls.Add(portraitButton);
+        rotationActions.Controls.Add(landscapeButton);
+        layout.Controls.Add(rotationActions);
         layout.Controls.Add(autoStart);
-        layout.Controls.Add(status); Controls.Add(layout);
-        autoStart.CheckedChanged += (_, _) => SetAutoStart(autoStart.Checked);
-        refresh.Click += (_, _) => RefreshMonitors();
-        identify.Click += (_, _) => Identify();
-        portrait.Click += (_, _) => Rotate(true);
-        landscape.Click += (_, _) => Rotate(false);
-        monitors.SelectedIndexChanged += (_, _) => Save();
+        layout.Controls.Add(status);
+        return layout;
+    }
+
+    NotifyIcon CreateTrayIcon()
+    {
         var menu = new ContextMenuStrip();
         menu.Items.Add("Öffnen", null, (_, _) => ShowWindow());
         menu.Items.Add("Hochformat", null, (_, _) => Rotate(true));
         menu.Items.Add("Querformat", null, (_, _) => Rotate(false));
         menu.Items.Add("Beenden", null, (_, _) => { exiting = true; Close(); });
-        tray = new NotifyIcon { Icon = new Icon(Path.Combine(AppContext.BaseDirectory, "MonitorRotator.ico")), Text = "MonitorRotator", ContextMenuStrip = menu, Visible = true };
-        tray.DoubleClick += (_, _) => ShowWindow();
-        Load += (_, _) => { RefreshMonitors(); RegisterKeys(); autoStart.Checked = IsAutoStartEnabled(); };
-        Shown += (_, _) => { if (Environment.GetCommandLineArgs().Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase))) BeginInvoke(new Action(Hide)); };
-        FormClosing += (_, e) => { if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
-        FormClosed += (_, _) => { UnregisterHotKey(Handle, HOT_PORTRAIT); UnregisterHotKey(Handle, HOT_LANDSCAPE); tray.Dispose(); };
+
+        return new NotifyIcon
+        {
+            Icon = new Icon(Path.Combine(AppContext.BaseDirectory, $"{AppName}.ico")),
+            Text = AppName,
+            ContextMenuStrip = menu,
+            Visible = true
+        };
     }
 
-    void ShowWindow() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+    void WireUiEvents()
+    {
+        autoStart.CheckedChanged += (_, _) => SetAutoStart(autoStart.Checked);
+        monitors.SelectedIndexChanged += (_, _) => Save();
+        refreshButton.Click += (_, _) => RefreshMonitors();
+        identifyButton.Click += (_, _) => Identify();
+        portraitButton.Click += (_, _) => Rotate(true);
+        landscapeButton.Click += (_, _) => Rotate(false);
+        tray.DoubleClick += (_, _) => ShowWindow();
+    }
+
+    void WireFormEvents()
+    {
+        Load += (_, _) => { RefreshMonitors(); RegisterKeys(); autoStart.Checked = IsAutoStartEnabled(); };
+        Shown += (_, _) =>
+        {
+            if (Environment.GetCommandLineArgs().Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase)))
+                BeginInvoke(new Action(Hide));
+        };
+        FormClosing += (_, e) =>
+        {
+            if (!exiting && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                Hide();
+            }
+        };
+        FormClosed += (_, _) =>
+        {
+            UnregisterHotKey(Handle, HOT_PORTRAIT);
+            UnregisterHotKey(Handle, HOT_LANDSCAPE);
+            tray.Dispose();
+        };
+    }
+
+    void ShowWindow()
+    {
+        Show();
+        WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
     bool IsAutoStartEnabled()
     {
         using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-        return key?.GetValue("MonitorRotator") is string value && value.Contains(Application.ExecutablePath, StringComparison.OrdinalIgnoreCase);
+        return key?.GetValue(AppName) is string value && value.Contains(Application.ExecutablePath, StringComparison.OrdinalIgnoreCase);
     }
     void SetAutoStart(bool enabled)
     {
         try
         {
             using var key = Registry.CurrentUser.CreateSubKey(RunKey);
-            if (enabled) key.SetValue("MonitorRotator", $"\"{Application.ExecutablePath}\" --tray");
-            else key.DeleteValue("MonitorRotator", false);
+            if (enabled) key.SetValue(AppName, $"\"{Application.ExecutablePath}\" --tray");
+            else key.DeleteValue(AppName, false);
             status.Text = enabled ? "Autostart aktiviert. Die App startet beim nächsten Anmelden im Infobereich." : "Autostart deaktiviert.";
         }
         catch (Exception ex)
