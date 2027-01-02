@@ -27,16 +27,17 @@ internal sealed class DisplayItem
     public override string ToString() => Label;
 }
 
-internal sealed class Settings
+internal sealed record Settings
 {
-    public string Device { get; set; } = "";
+    public string Device { get; init; } = "";
+    public Hotkeys Hotkeys { get; init; } = new();
 }
 
 internal sealed class MainForm : Form
 {
     const int WM_HOTKEY = 0x0312;
-    const uint MOD_CONTROL = 0x0002, MOD_ALT = 0x0001, MOD_NOREPEAT = 0x4000;
-    const int HOT_PORTRAIT = 101, HOT_LANDSCAPE = 102, HOT_INVERTED_PORTRAIT = 103;
+    const uint MOD_CONTROL = 0x0002, MOD_ALT = 0x0001, MOD_SHIFT = 0x0004, MOD_NOREPEAT = 0x4000;
+    const int ERROR_HOTKEY_ALREADY_REGISTERED = 1409;
     const int ENUM_CURRENT_SETTINGS = -1;
     const int DISP_CHANGE_SUCCESSFUL = 0;
     const uint CDS_TEST = 0x00000002, CDS_UPDATEREGISTRY = 0x00000001;
@@ -44,16 +45,18 @@ internal sealed class MainForm : Form
     const uint DM_PELSWIDTH = 0x00080000, DM_PELSHEIGHT = 0x00100000;
     const uint DMDO_DEFAULT = 0, DMDO_90 = 1, DMDO_270 = 3;
     const string AppName = "MonitorRotator";
+    const string PortraitText = "Hochformat", LandscapeText = "Querformat", InvertedPortraitText = "Hochformat 180° gedreht";
 
     readonly ComboBox monitors = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 370 };
     readonly Button refreshButton = new() { Text = "Aktualisieren", AutoSize = true };
     readonly Button identifyButton = new() { Text = "Identifizieren", AutoSize = true };
-    readonly Button portraitButton = new() { Text = "Hochformat (Strg+Alt+H)", AutoSize = true };
-    readonly Button landscapeButton = new() { Text = "Querformat (Strg+Alt+Q)", AutoSize = true };
-    readonly Button invertedPortraitButton = new() { Text = "Hochformat 180° gedreht (Strg+Alt+U)", AutoSize = true };
-    readonly ToolStripMenuItem landscapeMenuItem = new("Querformat");
-    readonly ToolStripMenuItem portraitMenuItem = new("Hochformat");
-    readonly ToolStripMenuItem invertedPortraitMenuItem = new("Hochformat 180° gedreht");
+    readonly Button portraitButton = new() { AutoSize = true };
+    readonly Button landscapeButton = new() { AutoSize = true };
+    readonly Button invertedPortraitButton = new() { AutoSize = true };
+    readonly Button hotkeysButton = new() { Text = "Hotkeys einstellen", AutoSize = true };
+    readonly ToolStripMenuItem landscapeMenuItem = new(LandscapeText);
+    readonly ToolStripMenuItem portraitMenuItem = new(PortraitText);
+    readonly ToolStripMenuItem invertedPortraitMenuItem = new(InvertedPortraitText);
     readonly ToolStripMenuItem checkUpdatesMenuItem = new("Nach Updates suchen");
     readonly Button checkUpdatesButton = new() { Text = "Nach Updates suchen", AutoSize = true };
     readonly UpdateManager updateManager = new(new GithubSource("https://github.com/paulpf/MonitorRotator", null, false));
@@ -62,6 +65,10 @@ internal sealed class MainForm : Form
     readonly CheckBox autoStart = new() { Text = "Mit Windows starten (im Infobereich)", AutoSize = true };
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     bool exiting;
+    bool refreshingMonitors;
+    bool editingHotkeys;
+    Settings settings = new();
+    readonly Dictionary<Keys, int> registeredHotkeys = new();
     readonly string settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MonitorRotator", "settings.json");
 
     public MainForm()
@@ -98,6 +105,7 @@ internal sealed class MainForm : Form
         rotationActions.Controls.Add(landscapeButton);
         layout.Controls.Add(rotationActions);
         layout.Controls.Add(invertedPortraitButton);
+        layout.Controls.Add(hotkeysButton);
         layout.Controls.Add(checkUpdatesButton);
         layout.Controls.Add(autoStart);
         layout.Controls.Add(status);
@@ -128,12 +136,13 @@ internal sealed class MainForm : Form
     void WireUiEvents()
     {
         autoStart.CheckedChanged += (_, _) => SetAutoStart(autoStart.Checked);
-        monitors.SelectedIndexChanged += (_, _) => Save();
+        monitors.SelectedIndexChanged += (_, _) => { if (!refreshingMonitors) SaveMonitor(); };
         refreshButton.Click += (_, _) => RefreshMonitors();
         identifyButton.Click += (_, _) => Identify();
         portraitButton.Click += (_, _) => Rotate(DMDO_90);
         landscapeButton.Click += (_, _) => Rotate(DMDO_DEFAULT);
         invertedPortraitButton.Click += (_, _) => Rotate(DMDO_270);
+        hotkeysButton.Click += (_, _) => EditHotkeys();
         landscapeMenuItem.Click += (_, _) => Rotate(DMDO_DEFAULT);
         portraitMenuItem.Click += (_, _) => Rotate(DMDO_90);
         invertedPortraitMenuItem.Click += (_, _) => Rotate(DMDO_270);
@@ -145,10 +154,30 @@ internal sealed class MainForm : Form
 
     void WireFormEvents()
     {
-        Load += (_, _) => { RefreshMonitors(); RegisterKeys(); autoStart.Checked = IsAutoStartEnabled(); };
+        Load += (_, _) =>
+        {
+            autoStart.Checked = IsAutoStartEnabled();
+            string? loadError = LoadSettings();
+            RefreshMonitors();
+            if (monitors.SelectedItem is DisplayItem display)
+                status.Text = $"Ausgewählt: {display.Device}";
+            var errors = new List<string>();
+            if (loadError is not null)
+                errors.Add(loadError);
+            foreach (var binding in settings.Hotkeys.Bindings)
+                if (RegisterBinding(binding) is string error)
+                    errors.Add(error);
+            UpdateHotkeyLabels();
+            if (errors.Count > 0)
+            {
+                status.Text = string.Join(Environment.NewLine, errors);
+                if (StartsInTray())
+                    tray.ShowBalloonTip(5000, "Hotkeys und Einstellungen", status.Text, ToolTipIcon.Warning);
+            }
+        };
         Shown += (_, _) =>
         {
-            if (Environment.GetCommandLineArgs().Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase)))
+            if (StartsInTray())
                 BeginInvoke(new Action(Hide));
         };
         FormClosing += (_, e) =>
@@ -161,12 +190,14 @@ internal sealed class MainForm : Form
         };
         FormClosed += (_, _) =>
         {
-            UnregisterHotKey(Handle, HOT_PORTRAIT);
-            UnregisterHotKey(Handle, HOT_LANDSCAPE);
-            UnregisterHotKey(Handle, HOT_INVERTED_PORTRAIT);
+            if (IsHandleCreated)
+                ReleaseBindings(registeredHotkeys.Keys.ToArray());
             tray.Dispose();
         };
     }
+
+    static bool StartsInTray() =>
+        Environment.GetCommandLineArgs().Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
 
     void ShowWindow()
     {
@@ -289,56 +320,184 @@ internal sealed class MainForm : Form
             status.Text = "Autostart konnte nicht geändert werden: " + ex.Message;
         }
     }
-    void RegisterKeys()
+    void EditHotkeys()
     {
-        bool portraitRegistered = RegisterHotKey(Handle, HOT_PORTRAIT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.H);
-        bool landscapeRegistered = RegisterHotKey(Handle, HOT_LANDSCAPE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.Q);
-        bool invertedPortraitRegistered = RegisterHotKey(Handle, HOT_INVERTED_PORTRAIT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.U);
-        if (!portraitRegistered || !landscapeRegistered || !invertedPortraitRegistered)
-            status.Text = "Mindestens ein Hotkey ist bereits belegt. Buttons funktionieren weiterhin.";
+        using var dialog = new HotkeyDialog(settings.Hotkeys, ApplyHotkeys);
+        editingHotkeys = true;
+        try { dialog.ShowDialog(this); }
+        finally { editingHotkeys = false; }
     }
+
+    static string? ValidateHotkeys(Hotkeys hotkeys)
+    {
+        if (!hotkeys.Bindings.All(Hotkeys.IsSupported))
+            return "Bitte für jede Ausrichtung eine gültige Tastenkombination auswählen.";
+        var duplicate = hotkeys.Bindings.GroupBy(binding => binding).FirstOrDefault(group => group.Count() > 1);
+        return duplicate is null ? null : $"{Hotkeys.Format(duplicate.Key)} ist mehreren Ausrichtungen zugewiesen.";
+    }
+
+    string? ApplyHotkeys(Hotkeys hotkeys)
+    {
+        if (ValidateHotkeys(hotkeys) is string validationError)
+            return validationError;
+
+        // Keep existing registrations until every new combination is reserved and saved.
+        var staged = new List<Keys>();
+        foreach (var binding in hotkeys.Bindings)
+        {
+            if (registeredHotkeys.ContainsKey(binding))
+                continue;
+            if (RegisterBinding(binding) is string error)
+                return JoinErrors(error, ReleaseBindings(staged));
+            staged.Add(binding);
+        }
+
+        if (SaveSettings(settings with { Hotkeys = hotkeys }) is string saveError)
+            return JoinErrors(saveError, ReleaseBindings(staged));
+
+        var obsolete = registeredHotkeys.Keys.Except(hotkeys.Bindings).ToArray();
+        status.Text = ReleaseBindings(obsolete) ?? "Hotkeys übernommen.";
+        UpdateHotkeyLabels();
+        return null;
+    }
+
+    static string JoinErrors(string error, string? cleanupError) =>
+        cleanupError is null ? error : error + Environment.NewLine + cleanupError;
+
+    static uint NativeModifiers(Keys binding)
+    {
+        uint modifiers = 0;
+        if (binding.HasFlag(Keys.Control)) modifiers |= MOD_CONTROL;
+        if (binding.HasFlag(Keys.Alt)) modifiers |= MOD_ALT;
+        if (binding.HasFlag(Keys.Shift)) modifiers |= MOD_SHIFT;
+        return modifiers;
+    }
+
+    string? RegisterBinding(Keys binding)
+    {
+        int id = 101;
+        while (registeredHotkeys.ContainsValue(id))
+            id++;
+        if (!RegisterHotKey(Handle, id, NativeModifiers(binding) | MOD_NOREPEAT, (uint)(binding & Keys.KeyCode)))
+        {
+            int error = Marshal.GetLastPInvokeError();
+            return error == ERROR_HOTKEY_ALREADY_REGISTERED
+                ? $"{Hotkeys.Format(binding)} ist bereits belegt."
+                : $"{Hotkeys.Format(binding)} konnte nicht registriert werden (Windows-Fehler {error}).";
+        }
+        registeredHotkeys.Add(binding, id);
+        return null;
+    }
+
+    string? ReleaseBindings(IEnumerable<Keys> bindings)
+    {
+        var errors = new List<string>();
+        foreach (var binding in bindings)
+        {
+            if (registeredHotkeys.Remove(binding, out int id) && !UnregisterHotKey(Handle, id))
+                errors.Add($"{Hotkeys.Format(binding)} konnte nicht freigegeben werden (Windows-Fehler {Marshal.GetLastPInvokeError()}).");
+        }
+        return errors.Count == 0 ? null : string.Join(Environment.NewLine, errors);
+    }
+
+    void UpdateHotkeyLabels()
+    {
+        string Label(string text, Keys binding) =>
+            registeredHotkeys.ContainsKey(binding) ? $"{text} ({Hotkeys.Format(binding)})" : text;
+
+        portraitButton.Text = Label(PortraitText, settings.Hotkeys.Portrait);
+        landscapeButton.Text = Label(LandscapeText, settings.Hotkeys.Landscape);
+        invertedPortraitButton.Text = Label(InvertedPortraitText, settings.Hotkeys.InvertedPortrait);
+    }
+
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == WM_HOTKEY)
+        if (m.Msg == WM_HOTKEY && !editingHotkeys)
         {
-            switch (m.WParam.ToInt32())
-            {
-                case HOT_PORTRAIT:
-                    Rotate(DMDO_90);
-                    break;
-                case HOT_LANDSCAPE:
-                    Rotate(DMDO_DEFAULT);
-                    break;
-                case HOT_INVERTED_PORTRAIT:
-                    Rotate(DMDO_270);
-                    break;
-            }
+            int id = m.WParam.ToInt32();
+            long keyData = m.LParam.ToInt64();
+            bool Matches(Keys binding) =>
+                registeredHotkeys.TryGetValue(binding, out int currentId) && id == currentId &&
+                (keyData & ~(long)MOD_NOREPEAT) == (((long)(binding & Keys.KeyCode) << 16) | NativeModifiers(binding));
+
+            if (Matches(settings.Hotkeys.Portrait)) Rotate(DMDO_90);
+            else if (Matches(settings.Hotkeys.Landscape)) Rotate(DMDO_DEFAULT);
+            else if (Matches(settings.Hotkeys.InvertedPortrait)) Rotate(DMDO_270);
         }
         base.WndProc(ref m);
     }
     void RefreshMonitors()
     {
-        string saved = (monitors.SelectedItem as DisplayItem)?.Device ?? LoadDevice();
-        monitors.Items.Clear();
-        foreach (var screen in Screen.AllScreens)
+        string saved = (monitors.SelectedItem as DisplayItem)?.Device ?? settings.Device;
+        refreshingMonitors = true;
+        try
         {
-            monitors.Items.Add(new DisplayItem { Device = screen.DeviceName, Bounds = screen.Bounds,
-                Label = $"{screen.DeviceName}  ({screen.Bounds.Width} x {screen.Bounds.Height}){(screen.Primary ? "  [Primär]" : "")}" });
+            monitors.Items.Clear();
+            foreach (var screen in Screen.AllScreens)
+            {
+                monitors.Items.Add(new DisplayItem { Device = screen.DeviceName, Bounds = screen.Bounds,
+                    Label = $"{screen.DeviceName}  ({screen.Bounds.Width} x {screen.Bounds.Height}){(screen.Primary ? "  [Primär]" : "")}" });
+            }
+            for (int i = 0; i < monitors.Items.Count; i++)
+                if (((DisplayItem)monitors.Items[i]!).Device == saved) { monitors.SelectedIndex = i; break; }
         }
-        for (int i = 0; i < monitors.Items.Count; i++)
-            if (((DisplayItem)monitors.Items[i]!).Device == saved) { monitors.SelectedIndex = i; break; }
+        finally { refreshingMonitors = false; }
         if (monitors.SelectedIndex < 0) status.Text = "Bitte Zielmonitor auswählen. Gespeicherter Monitor eventuell nicht verbunden.";
     }
-    string LoadDevice()
+
+    string? LoadSettings()
     {
-        try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(settingsPath))?.Device ?? ""; }
-        catch { return ""; }
+        try
+        {
+            var loaded = JsonSerializer.Deserialize<Settings>(File.ReadAllText(settingsPath))
+                ?? throw new JsonException("Die Einstellungsdatei ist leer.");
+            settings = loaded;
+            if (loaded.Hotkeys is not null && ValidateHotkeys(loaded.Hotkeys) is null)
+                return null;
+            settings = loaded with { Hotkeys = new() };
+            return "Ungültige gespeicherte Hotkeys. Die Standard-Hotkeys werden verwendet.";
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return "Einstellungen konnten nicht gelesen werden: " + ex.Message;
+        }
     }
-    void Save()
+
+    string? SaveSettings(Settings updated)
+    {
+        string directory = Path.GetDirectoryName(settingsPath)!;
+        string tempPath = Path.Combine(directory, Path.GetRandomFileName());
+        bool tempCreated = false;
+        try
+        {
+            Directory.CreateDirectory(directory);
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write))
+            {
+                tempCreated = true;
+                JsonSerializer.Serialize(stream, updated);
+            }
+            File.Move(tempPath, settingsPath, overwrite: true);
+            settings = updated;
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            string error = "Speichern fehlgeschlagen: " + ex.Message;
+            try { if (tempCreated) File.Delete(tempPath); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                error = JoinErrors(error, "Temporäre Einstellungsdatei konnte nicht gelöscht werden: " + cleanup.Message);
+            }
+            return error;
+        }
+    }
+
+    void SaveMonitor()
     {
         if (monitors.SelectedItem is not DisplayItem item) return;
-        try { Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!); File.WriteAllText(settingsPath, JsonSerializer.Serialize(new Settings { Device = item.Device })); status.Text = $"Ausgewählt: {item.Device}"; }
-        catch (Exception ex) { status.Text = "Speichern fehlgeschlagen: " + ex.Message; }
+        status.Text = SaveSettings(settings with { Device = item.Device }) ?? $"Ausgewählt: {item.Device}";
     }
     void Identify()
     {
