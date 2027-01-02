@@ -2,9 +2,9 @@ namespace MonitorRotator;
 
 internal sealed record Hotkeys
 {
-    public Keys Portrait { get; init; } = Keys.Control | Keys.Alt | Keys.H;
-    public Keys Landscape { get; init; } = Keys.Control | Keys.Alt | Keys.Q;
-    public Keys InvertedPortrait { get; init; } = Keys.Control | Keys.Alt | Keys.U;
+    public Keys Portrait { get; init; } = Keys.Control | Keys.Shift | Keys.H;
+    public Keys Landscape { get; init; } = Keys.Control | Keys.Shift | Keys.Q;
+    public Keys InvertedPortrait { get; init; } = Keys.Control | Keys.Shift | Keys.U;
 
     internal Keys[] Bindings => [Portrait, Landscape, InvertedPortrait];
 

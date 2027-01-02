@@ -18,9 +18,11 @@ Neue Installer und Updatepakete erzeugt der GitHub-Release-Workflow, sobald ein 
 
 Standard-Hotkeys:
 
-- **Hochformat:** `Strg+Alt+H`
-- **Querformat:** `Strg+Alt+Q`
-- **Hochformat, 180° gedreht:** `Strg+Alt+U`
+- **Hochformat:** `Strg+Umschalt+H`
+- **Querformat:** `Strg+Umschalt+Q`
+- **Hochformat, 180° gedreht:** `Strg+Umschalt+U`
+
+Damit bleibt `AltGr+Q` auf deutschen Tastaturen für `@` frei. Bereits gespeicherte Hotkeys bleiben unverändert und lassen sich unter **Hotkeys einstellen** anpassen.
 
 Die drei Ausrichtungen lassen sich außerdem über die Schaltflächen im Hauptfenster und direkt im Kontextmenü des Infobereich-Symbols auswählen. Die aktuelle Ausrichtung ist dort markiert.
 
