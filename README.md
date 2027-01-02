@@ -16,11 +16,15 @@ Neue Installer und Updatepakete erzeugt der GitHub-Release-Workflow, sobald ein 
 
 ## Ausrichtung ändern
 
+Standard-Hotkeys:
+
 - **Hochformat:** `Strg+Alt+H`
 - **Querformat:** `Strg+Alt+Q`
 - **Hochformat, 180° gedreht:** `Strg+Alt+U`
 
 Die drei Ausrichtungen lassen sich außerdem über die Schaltflächen im Hauptfenster und direkt im Kontextmenü des Infobereich-Symbols auswählen. Die aktuelle Ausrichtung ist dort markiert.
+
+Über **Hotkeys einstellen** im Hauptfenster lassen sich die drei globalen Hotkeys ändern. Bei **Übernehmen** prüft MonitorRotator doppelte Belegungen und ob Windows die neuen Kombinationen registrieren kann. Ist eine Kombination bereits belegt oder nicht verfügbar, erscheint eine Warnung und alle bisherigen Einstellungen bleiben unverändert.
 
 Die Anwendung verändert nur das ausgewählte Display-Gerät. Ob eine bestimmte Drehung unterstützt wird, hängt vom Monitor und Grafiktreiber ab. Bei geänderter Verkabelung oder Dock-Konfiguration den Monitor erneut prüfen. Die Windows-Anzeigenummer muss nicht mit `DISPLAY1` oder `DISPLAY2` übereinstimmen.
 
@@ -30,7 +34,7 @@ Die Anwendung verändert nur das ausgewählte Display-Gerät. Ob eine bestimmte 
 - Zum automatischen Start beim Windows-Login die Option **Mit Windows starten (im Infobereich)** aktivieren.
 - Dies legt einen Eintrag unter `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` an und startet die Anwendung mit `--tray` ohne geöffnetes Fenster.
 - Das Tray-Symbol befindet sich neben der Uhr, eventuell hinter `^`.
-- Die Auswahl wird unter `%LOCALAPPDATA%\MonitorRotator\settings.json` gespeichert.
+- Zielmonitor und Hotkeys werden unter `%LOCALAPPDATA%\MonitorRotator\settings.json` gespeichert.
 - Die Anwendung muss an einem dauerhaften Speicherort liegen; die EXE danach nicht verschieben.
 
 ## Code signing policy
